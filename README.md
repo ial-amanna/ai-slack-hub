@@ -115,6 +115,13 @@ save it for outfit questions.
 
 Other messages it understands: `help`, `usage`, `status`, `accounts`, `projects`, `stop`.
 
+### What it knows about you
+
+Send `remember that I prefer short answers` and every model is told so at the start of a new
+conversation. `about me` shows everything saved, `forget short answers` removes that line.
+You can also edit `~/.config/hub/about.md` on the machine. The text is sent to whichever
+model answers, so leave out anything private.
+
 ### Coding on your projects
 
 Add each project once, on the machine:

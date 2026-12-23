@@ -25,6 +25,31 @@ def conf():
     try: return DEFAULTS | json.loads(CONF.read_text())
     except FileNotFoundError: return dict(DEFAULTS)
 
+# ---------- what the user told us about themselves ----------
+ABOUT_MAX = 6000
+def about_file(): return CONF.parent / "about.md"
+def about():
+    try: return about_file().read_text().strip()[:ABOUT_MAX]
+    except FileNotFoundError: return ""
+def intro():
+    """Goes in front of a new conversation, whoever answers."""
+    t = about()
+    return f"Background the user wrote about themselves. Use it when it helps, and don't repeat it back.\n<about_user>\n{t}\n</about_user>\n\n" if t else ""
+def save_about(t):
+    f = about_file(); f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_name(f".about-{secrets.token_hex(4)}"); tmp.touch(0o600); tmp.write_text(t.strip() + "\n"); tmp.replace(f)
+def learn(fact):
+    fact = " ".join(fact.split()); t = about()
+    if len(t) + len(fact) + 3 > ABOUT_MAX: raise HubError("Your profile is full. Remove something first with `forget ...`.")
+    save_about(f"{t}\n- {fact}")
+    return f"Saved: {fact}\nNew conversations will know this."
+def unlearn(words):
+    lines = about().splitlines(); hit = [l for l in lines if l.startswith("- ") and words.lower() in l.lower()]
+    if not hit: return "I found nothing like that. Send `about me` to see what I know."
+    if len(hit) > 1: return "That matches several lines. Write a bit more of the one you mean:\n" + "\n".join(hit)
+    lines.remove(hit[0]); save_about("\n".join(lines))
+    return f"Forgotten: {hit[0][2:]}"
+
 def cred(name):
     d = os.environ.get("CREDENTIALS_DIRECTORY")
     p = Path(d) / f"hub.{name}" if d else None
@@ -183,7 +208,8 @@ def ask_claude(text, ts, files=(), account="main"):
     if imgs: text += "\n\nAttached images (open them with Read): " + ", ".join(map(str, imgs))
     extra = ["--allowedTools", "WebSearch"]
     for d in {p.parent for p in imgs}: extra += ["--add-dir", d]
-    r = claude(text, conf()["claude_chat"], "WebSearch,Read" if imgs else "WebSearch", sid=get_sid(ts, key), extra=extra, account=account)
+    sid = get_sid(ts, key)
+    r = claude(("" if sid else intro()) + text, conf()["claude_chat"], "WebSearch,Read" if imgs else "WebSearch", sid=sid, extra=extra, account=account)
     set_sid(ts, key, r["session_id"])
     return r["result"]
 
@@ -194,7 +220,7 @@ PLAN = {"type": "object", "additionalProperties": False, "required": ["reply", "
 def code_plan(text, ts, project, account="main"):
     key = key_of("code", account)
     r = claude("You are answering from a phone chat. Right now you can only read. If the request needs edits or commands, "
-               "give a short concrete plan (files, commands, risks); the user approves it with a button.\n\n" + text,
+               "give a short concrete plan (files, commands, risks); the user approves it with a button.\n\n" + ("" if get_sid(ts, key) else intro()) + text,
                conf()["claude_code"], "Read,Grep,Glob", cwd=project, sid=get_sid(ts, key), schema=PLAN, timeout=900, account=account, who="code")
     set_sid(ts, key, r["session_id"])
     o = r.get("structured_output") or {"reply": r.get("result", ""), "needs_changes": False}
@@ -265,7 +291,7 @@ def ask_astra(text, ts, files=(), account="main"):
             "-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="never"', "-c", 'web_search="live"']
     for p in still_images(files): cmd += ["-i", p]
     rc, out, err = run(cmd + ["-"], "Answer as a careful research assistant. Search the web when it helps, cite links, "
-                       "and separate what sources say from your inference.\n\n" + text, timeout=1500, env=account_env("chatgpt", account))
+                       "and separate what sources say from your inference.\n\n" + ("" if sid else intro()) + text, timeout=1500, env=account_env("chatgpt", account))
     msgs, error = [], ""
     for d in json_lines(out):
         if d.get("type") == "thread.started": set_sid(ts, key, d["thread_id"])
@@ -359,17 +385,18 @@ def gemini_login(text, images=(), sid=None):
 
 def ask_gemini(text, ts, files=(), login_ok=True):
     imgs = still_images(files)
-    intro = "You are a study tutor and shopping helper. Explain clearly, and check current prices or facts on the web when they matter.\n\n"
+    lead = "You are a study tutor and shopping helper. Explain clearly, and check current prices or facts on the web when they matter.\n\n"
     if login_ok and login_state("gemini"):
-        out, sid = gemini_login(intro + text, imgs, get_sid(ts, "gemini"))
+        sid = get_sid(ts, "gemini")
+        out, sid = gemini_login(lead + ("" if sid else intro()) + text, imgs, sid)
         if sid: set_sid(ts, "gemini", sid)
         return out
     chat = "".join(f"{r}: {t}\n\n" for r, t in past(ts, "gemini"))
-    try: out, _ = gemini_api(intro + chat + "user: " + text, imgs, search=True)
+    try: out, _ = gemini_api(lead + intro() + chat + "user: " + text, imgs, search=True)
     except HubError as e:
         if not isinstance(e, LimitError) and "HTTP 4" not in str(e): raise
         LIMITED.pop(("gemini", "main"), None)
-        out, _ = gemini_api(intro + chat + "user: " + text, imgs)      # free keys have no search
+        out, _ = gemini_api(lead + intro() + chat + "user: " + text, imgs)      # free keys have no search
     remember(ts, "gemini", text, out)
     return out
 
@@ -456,7 +483,7 @@ def ask_muse(text, ts, files=()):
     imgs = still_images(files)
     save = bool(files) and bool(re.search(r"\b(add|save|store)\b", text, re.I)) and all(f.suffix in IMG for f in files)
     if save: text += "\n\nThese photos are being saved to the wardrobe. For each photo in order write one line starting 'ITEM: ' (type, colour, material, style, season)."
-    msgs = [{"role": "system", "content": system}] + [{"role": r, "content": t} for r, t in past(ts, "muse")]
+    msgs = [{"role": "system", "content": system + "\n\n" + intro()}] + [{"role": r, "content": t} for r, t in past(ts, "muse")]
     msgs.append({"role": "user", "content": [{"type": "input_text", "text": text or "What do you think?"}] +
                  [{"type": "input_image", "image_url": "data:image/jpeg;base64," + b64(p)} for p in imgs]})
     r = post("https://api.meta.ai/v1/responses", {"Authorization": "Bearer " + key},
@@ -475,7 +502,7 @@ def ask_muse(text, ts, files=()):
 # ---------- any other model with an OpenAI-style API ----------
 def ask_other(name, text, ts, files=()):
     p = conf()["providers"][name]; key = cred("provider_" + name)
-    msgs = [{"role": a, "content": t} for a, t in past(ts, name)]; imgs = still_images(files)
+    msgs = ([{"role": "system", "content": intro()}] if about() else []) + [{"role": a, "content": t} for a, t in past(ts, name)]; imgs = still_images(files)
     msgs.append({"role": "user", "content": [{"type": "text", "text": text}] + [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b64(i)}}
                                              for i in imgs] if imgs else text})
     d = post(p["url"].rstrip("/") + "/chat/completions", {"Authorization": "Bearer " + key} if key else {}, {"model": p["model"], "messages": msgs}, name)
@@ -630,6 +657,7 @@ HELP = """*Just write what you need.* I pick who answers:
 
 Choose yourself with `gemini:`, `muse:`, `astra:`, `claude:` or `code:`. For a project: `code in NAME: ...`
 Reply in a thread to continue it. Commands: `usage` (what is left), `status`, `accounts`, `projects`, `stop`, `help`.
+What I know about you: `about me`, `remember that ...`, `forget ...`.
 Never send passwords or keys here."""
 
 # ---------- Slack ----------
@@ -716,6 +744,12 @@ class Slack:
             except HubError as e: return self.say(ch, ts, str(e))
         if cmd == "projects": return self.say(ch, ts, "\n".join(f"• `{n}`" for n in conf()["projects"]) + "\n\nAdd more with `hub project NAME PATH` on the server.")
         if SECRET.search(text): return self.say(ch, ts, "That looks like a password or key, so I sent it to no one. Delete the message in Slack and change that secret.")
+        if cmd in ("about me", "about", "what do you know about me", "what do you know about me?"):
+            return self.say(ch, ts, (about() or "Nothing yet.") + "\n\nAdd something with `remember that ...`, remove a line with `forget ...`.")
+        m = re.fullmatch(r"remember(?::|\s+that\b|(?=\s+(?:i|i'm|i’m|my)\b))\s*(.+)", text, re.I | re.S) or re.fullmatch(r"(forget)(?::|\s+that\b)?\s+(.+)", text, re.I | re.S)
+        if m and not event.get("files") and (event.get("thread_ts") is None or m[1].lower() != "forget"):
+            try: return self.say(ch, ts, unlearn(m[2].strip()) if m[1].lower() == "forget" and m.lastindex == 2 else learn(m[1]))
+            except HubError as e: return self.say(ch, ts, str(e))
         if cmd == "usage": self.pool.submit(self.guard, ch, ts, lambda: self.say(ch, ts, dashboard.text(usage()))); return
         if cmd == "status": self.pool.submit(self.guard, ch, ts, lambda: self.say(ch, ts, status())); return
         self.pool.submit(self.guard, ch, ts, lambda: self.handle(ch, ts, text, event.get("files") or []))
