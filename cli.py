@@ -1,4 +1,4 @@
-"""hub setup | login claude|chatgpt|gemini | secret gemini|muse | unlock | project NAME PATH | status | usage | dashboard | account add|use chatgpt|claude NAME
+"""hub setup | login claude|chatgpt|gemini | secret gemini|muse | unlock | project NAME PATH | text WORD FILE | status | usage | dashboard | account add|use chatgpt|claude NAME
      provider add NAME URL MODEL | assign TOPIC WHO | ask WHO TEXT | route TEXT | restart | logs"""
 import getpass, json, os, re, socket, subprocess, sys
 from pathlib import Path
@@ -105,6 +105,11 @@ match a:
         p = Path(path).expanduser().resolve()
         if not re.fullmatch(r"[\w.-]+", name) or not p.is_dir() or p == Path.home() or p in Path.home().parents or p.name.startswith("."): sys.exit("Give a simple name and one project folder inside your home.")
         c = load(); c.setdefault("projects", {"workspace": str(Path.home() / "hub-workspace")})[name] = str(p); save(c); print(f"Added. In Slack: code in {name}: ...")
+    case ["text", word, path]:
+        p = Path(path).expanduser().resolve()
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{1,20}", word) or word in ("help", "usage", "status", "accounts", "projects", "stop", "about", "forget", "remember"): sys.exit("Use a new lower-case word.")
+        if not p.is_file() or Path.home() not in p.parents: sys.exit("Give a text file inside your home.")
+        c = load(); c.setdefault("texts", {})[word] = str(p); save(c); print(f"Added. In Slack, send: {word}")
     case ["status"]: sys.exit(call("status"))
     case ["usage"]: sys.exit(call("usage"))
     case ["dashboard"]:

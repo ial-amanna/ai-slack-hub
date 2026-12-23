@@ -90,6 +90,14 @@ class SlackAccess(unittest.TestCase):
         self.send("UOWNER", "a &lt; b"); self.s.pool.shutdown()
         self.assertEqual(self.handled, ["a < b"])
 
+    def test_word_sends_a_file(self):
+        f = TMP / "todo.md"; f.write_text("buy *tea*\n")
+        with mock.patch.object(hub, "conf", return_value=hub.DEFAULTS | {"texts": {"todo": str(f), "gone": str(TMP / "none")}}):
+            self.send("USTRANGER", "todo"); self.assertEqual(self.said, [])
+            self.send("UOWNER", "Todo"); self.send("UOWNER", "gone"); self.send("UOWNER", "todo list for me")
+        self.s.pool.shutdown()
+        self.assertEqual(self.said[0][0], "buy *tea*"); self.assertIn("can't read", self.said[1][0]); self.assertEqual(self.handled, ["todo list for me"])
+
     def test_profile_commands(self):
         hub.about_file().unlink(missing_ok=True)
         for t in ("remember that I like tea", "Remember my shoe size is 42", "remember: short answers", "remember that my password is example"): self.send("UOWNER", t)

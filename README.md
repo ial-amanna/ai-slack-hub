@@ -122,6 +122,11 @@ conversation. `about me` shows everything saved, `forget short answers` removes 
 You can also edit `~/.config/hub/about.md` on the machine. The text is sent to whichever
 model answers, so leave out anything private.
 
+### Send yourself a file
+
+`hub text todo ~/todo.md` makes the word `todo` in Slack send that file, as it is at that
+moment. No model sees it, but Slack keeps the message.
+
 ### Coding on your projects
 
 Add each project once, on the machine:
@@ -141,6 +146,7 @@ The assistant first reads the code and sends a plan. Nothing changes until you t
 | `hub login NAME` | log in to `claude`, `chatgpt` or `gemini` |
 | `hub secret NAME` | save an API key for `gemini` or `muse` |
 | `hub project NAME PATH` | allow coding in a folder |
+| `hub text WORD FILE` | send a text file when you write that word |
 | `hub status` | show what is connected |
 | `hub usage`, `hub dashboard` | show what is left of your limits |
 | `hub account add SERVICE NAME` | add a `chatgpt` or `claude` account, `use` switches to it |

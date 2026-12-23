@@ -18,6 +18,7 @@ DEFAULTS = {
     "gemini_text": "gemini-3.8-flash", "gemini_image": "gemini-nano-banana-3", "muse": "muse-spark-1.3",
     "providers": {},                        # extra models: {"mistral": {"url": "https://api.mistral.ai/v1", "model": "..."}}
     "assign": {},                           # hand a topic to someone else: {"muse": "claude"}
+    "texts": {},                            # words that send a text file: {"todo": "/home/me/todo.md"}
     "active": {},                           # account in use: {"chatgpt": "work"}
     "fallback": {"claude": ["astra", "gemini"], "astra": ["gemini", "claude"], "gemini": ["claude", "astra"], "muse": ["claude", "astra"]},
 }
@@ -742,6 +743,10 @@ class Slack:
         if m:
             try: use_account(m[1], m[2]); return self.say(ch, ts, f"Now using the {m[1]} account `{m[2]}`.")
             except HubError as e: return self.say(ch, ts, str(e))
+        if cmd in conf()["texts"]:
+            try: t = Path(conf()["texts"][cmd]).read_text().strip()[:9000]
+            except (OSError, UnicodeDecodeError): t = f"I can't read the file for `{cmd}` right now."
+            return self.say(ch, ts, t or "The file is empty.")
         if cmd == "projects": return self.say(ch, ts, "\n".join(f"• `{n}`" for n in conf()["projects"]) + "\n\nAdd more with `hub project NAME PATH` on the server.")
         if SECRET.search(text): return self.say(ch, ts, "That looks like a password or key, so I sent it to no one. Delete the message in Slack and change that secret.")
         if cmd in ("about me", "about", "what do you know about me", "what do you know about me?"):
