@@ -82,6 +82,79 @@ class Media(unittest.TestCase):
         self.assertEqual(out["width"], 300)
 
 
+class Limits(unittest.TestCase):
+    def setUp(self):
+        hub.LIMITED.clear()
+        s = self.s = hub.Slack.__new__(hub.Slack); self.said, self.offers, self.asked = [], [], []
+        s.web = types.SimpleNamespace(chat_postMessage=lambda **k: {"ts": "1"}, chat_update=lambda **k: None)
+        s.say = lambda ch, ts, text, buttons=None: self.said.append(text)
+        s.offer = lambda ch, ts, text, label, action, other=None: self.offers.append((text, label, action, other))
+        p = mock.patch.object(hub, "available", side_effect=lambda w: w in ("claude", "astra", "gemini")); p.start(); self.addCleanup(p.stop)
+
+    def go(self, full, credit=None, who="astra", ts="t"):
+        def ask(w, text, ts, files=()):
+            self.asked.append(w)
+            if w in full: raise hub.LimitError(w, time.time() + 3600, credit)
+            return "answer from " + w
+        p = mock.patch.object(hub, "ask", ask); p.start(); self.addCleanup(p.stop)
+        self.s.answer("D", ts, who, "workspace", "question", [])
+
+    def test_next_model_takes_over(self):
+        self.go({"astra", "gemini"})
+        self.assertEqual(self.asked, ["astra", "gemini", "claude"]); self.assertIn("answer from claude", self.said[-1])
+
+    def test_all_full_ends_with_a_message(self):
+        with self.assertRaises(hub.HubError): self.go({"astra", "gemini", "claude"})
+        self.assertEqual(len(self.asked), 3)
+
+    def test_reset_is_only_spent_after_a_tap(self):
+        full = {"astra"}
+        with mock.patch.object(hub, "codex_rpc", return_value={"outcome": "reset"}) as rpc:
+            self.go(full, {"id": "c1", "expiresAt": time.time() + 86400})
+            rpc.assert_not_called(); self.assertEqual(self.asked, ["astra"])
+            text, label, action, other = self.offers[0]; self.assertEqual((label, other[0]), ("Use my reset", "Ask Gemini"))
+            full.clear(); action(); rpc.assert_called_once(); self.assertEqual(rpc.call_args[0][1]["creditId"], "c1")
+        self.assertIn("answer from astra", self.said[-1])
+
+    def test_chatgpt_limits(self):
+        reply = {"ordinaryUsageAllowed": True, "rateLimits": {"primary": {"usedPercent": 100, "windowDurationMins": 300, "resetsAt": 50}, "secondary": {"usedPercent": 40, "windowDurationMins": 10080, "resetsAt": 90}},
+                 "rateLimitResetCredits": {"credits": [{"id": "a", "status": "available", "expiresAt": 5}, {"id": "b", "status": "used", "expiresAt": 1}]}}
+        with mock.patch.object(hub, "codex_rpc", return_value=reply): ok, until, credit = hub.chatgpt_limits()
+        self.assertEqual((ok, until, credit["id"]), (False, 50, "a"))
+
+
+class AccountsAndModels(unittest.TestCase):
+    def test_accounts_are_separate_and_chosen_by_hand(self):
+        (hub.DATA / "accounts/chatgpt-work").mkdir(parents=True, exist_ok=True)
+        self.assertEqual(hub.route("astra@work: hi", [], None)[0], "astra@work"); self.assertEqual(hub.account_of("astra"), "main")
+        hub.use_account("chatgpt", "work"); self.addCleanup(hub.use_account, "chatgpt", "main")
+        self.assertEqual(hub.account_of("astra"), "work"); self.assertTrue(hub.account_env("chatgpt", "work")["CODEX_HOME"].endswith("chatgpt-work"))
+        with self.assertRaises(hub.HubError): hub.account_of("astra@nope")
+
+    def test_extra_model(self):
+        c = hub.DEFAULTS | {"providers": {"local": {"url": "http://localhost:1/v1", "model": "m"}}, "assign": {"muse": "local"}}
+        with mock.patch.object(hub, "conf", return_value=c), mock.patch.object(hub, "post", return_value={"choices": [{"message": {"content": "hey"}}]}) as post:
+            self.assertEqual(hub.route("local: hi", [], None)[0], "local"); self.assertEqual(hub.route("which outfit", [], None)[0], "local")
+            self.assertEqual(hub.ask("local", "hi", "x1"), "hey"); self.assertEqual(post.call_args[0][0], "http://localhost:1/v1/chat/completions")
+
+
+class Dashboard(unittest.TestCase):
+    def test_page_over_private_socket(self):
+        import socket, dashboard
+        rows = [{"name": "Model <b>", "limits": [("Week", 8, "Wed 07:00")], "notes": ["note"]}]; path = TMP / "d.sock"
+        threading.Thread(target=dashboard.serve, args=(path, lambda: dashboard.page(rows, {"Model <b>": [(time.time() - 100, 20), (time.time(), 8)]})), daemon=True).start()
+        for _ in range(50):
+            if path.exists(): break
+            time.sleep(.02)
+        def get(host):
+            with socket.socket(socket.AF_UNIX) as s:
+                s.connect(str(path)); s.sendall(f"GET / HTTP/1.0\r\nHost: {host}\r\n\r\n".encode()); return b"".join(iter(lambda: s.recv(65536), b"")).decode()
+        time.sleep(.1); ok = get("localhost:8765")
+        self.assertIn("8% left", ok); self.assertIn("Almost used up", ok); self.assertIn("polyline", ok); self.assertNotIn("Model <b>", ok)
+        self.assertIn("404", get("evil.example")); self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertIn("8% left", dashboard.text(rows))
+
+
 class Tokens(unittest.TestCase):
     def test_renewed_token_is_saved_encrypted(self):
         reply = {"ok": True, "access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 43200, "token_type": "app_level"}

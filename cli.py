@@ -1,4 +1,5 @@
-"""hub setup | login claude|chatgpt|gemini | secret gemini|muse | unlock | project NAME PATH | status | ask WHO TEXT | route TEXT | restart | logs"""
+"""hub setup | login claude|chatgpt|gemini | secret gemini|muse | unlock | project NAME PATH | status | usage | dashboard | account add|use chatgpt|claude NAME
+     provider add NAME URL MODEL | assign TOPIC WHO | ask WHO TEXT | route TEXT | restart | logs"""
 import getpass, json, os, re, socket, subprocess, sys
 from pathlib import Path
 os.umask(0o077)
@@ -13,11 +14,11 @@ def hidden(label, pat, keep=""):
         if keep and not v: return keep
         if re.fullmatch(pat, v): return v
         print("That doesn't look right, try again.")
-def call(op, text=""):
+def call(op, text="", **more):
     s = socket.socket(socket.AF_UNIX); s.settimeout(1800)
     try: s.connect(f"/run/user/{os.getuid()}/hub/hub.sock")
     except OSError: sys.exit("The hub service isn't running. Try: hub restart")
-    s.sendall(json.dumps({"op": op, "text": text}).encode() + b"\n"); r = json.loads(s.makefile().readline())
+    s.sendall(json.dumps({"op": op, "text": text, **more}).encode() + b"\n"); r = json.loads(s.makefile().readline())
     print(r["text"]); return 0 if r["ok"] else 1
 def setup():
     from slack_sdk import WebClient
@@ -82,12 +83,33 @@ match a:
     case ["login", "gemini"]: os.execlp("agy", "agy", "login", "--no-browser")
     case ["secret", ("gemini" | "muse") as n]: store(n, hidden(n + " API key", r"\S{16,}")); restart(); print("Saved, encrypted.")
     case ["unlock"]: unlock()
+    case ["account", "add", ("chatgpt" | "claude") as kind, name]:
+        if not re.fullmatch(r"[a-z0-9_-]{1,20}", name) or name == "main": sys.exit("Use a short lower-case name, not main.")
+        d = Path.home() / ".local/share/hub/accounts" / f"{kind}-{name}"; d.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.environ["CODEX_HOME" if kind == "chatgpt" else "CLAUDE_CONFIG_DIR"] = str(d)
+        cmd = ["codex", "login", "--device-auth"] if kind == "chatgpt" else ["claude", "auth", "login"]; os.execvp(cmd[0], cmd)
+    case ["account", "use", ("chatgpt" | "claude") as kind, name]:
+        if name != "main" and not (Path.home() / ".local/share/hub/accounts" / f"{kind}-{name}").is_dir(): sys.exit("No such account. Add it first.")
+        c = load(); c.setdefault("active", {})[kind] = name; save(c); print(f"Now using {kind} account {name}.")
+    case ["provider", "add", name, url, model]:
+        if not re.fullmatch(r"[a-z][a-z0-9]{1,20}", name) or name in ("claude", "sonnet", "opus", "code", "astra", "chatgpt", "codex", "gemini", "muse"): sys.exit("Use a new lower-case name.")
+        if not re.match(r"https://|http://(localhost|127\.0\.0\.1)[:/]", url): sys.exit("The address must start with https:// (or http://localhost).")
+        key = getpass.getpass("API key (hidden, Enter if it needs none): ").strip()
+        if key: store("provider_" + name, key)
+        c = load(); c.setdefault("providers", {})[name] = {"url": url, "model": model}; save(c); restart(); print(f"Added. In Slack: {name}: ...")
+    case ["assign", ("claude" | "code" | "astra" | "gemini" | "muse") as t, who]:
+        c = load()
+        if who not in ("claude", "astra", "gemini", "muse", *c.get("providers", {})): sys.exit("Unknown model.")
+        c.setdefault("assign", {})[t] = who; save(c); print(f"Messages for {t} now go to {who}.")
     case ["project", name, path]:
         p = Path(path).expanduser().resolve()
         if not re.fullmatch(r"[\w.-]+", name) or not p.is_dir() or p == Path.home() or p in Path.home().parents or p.name.startswith("."): sys.exit("Give a simple name and one project folder inside your home.")
         c = load(); c.setdefault("projects", {"workspace": str(Path.home() / "hub-workspace")})[name] = str(p); save(c); print(f"Added. In Slack: code in {name}: ...")
     case ["status"]: sys.exit(call("status"))
-    case ["ask", ("claude" | "astra" | "muse" | "gemini") as w, *t] if t: sys.exit(call("gemini_user" if w == "gemini" else w, " ".join(t)))
+    case ["usage"]: sys.exit(call("usage"))
+    case ["dashboard"]:
+        print(f"On your own computer run:\n\n  ssh -N -L 8765:/run/user/{os.getuid()}/hub/dashboard.sock YOUR-SERVER\n\nLeave it open and visit http://localhost:8765")
+    case ["ask", w, *t] if t: sys.exit(call("ask", " ".join(t), who=w))
     case ["route", *t] if t: sys.exit(call("route", " ".join(t)))
     case ["restart"]: restart()
     case ["logs"]: os.execlp("journalctl", "journalctl", "--user", "-u", "hub", "-n", "80", "--no-pager")

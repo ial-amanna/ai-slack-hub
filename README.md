@@ -1,7 +1,8 @@
 # hub
 
-Send a Slack message from your phone and have the right assistant answer it.
-The hub runs on your own Linux machine and answers only you.
+Send a Slack message from your phone and have the right AI model answer it.
+The hub runs on your own Linux machine and answers only you. When one model reaches
+its limit, another one takes over.
 
 | Topic | Who answers |
 |---|---|
@@ -11,7 +12,8 @@ The hub runs on your own Linux machine and answers only you.
 | Coding | Claude Opus |
 | Everything else | Claude Sonnet |
 
-You don't need all of them. The ones you skip just say they aren't connected.
+That is the default, and you can change it. You don't need all of them, and you can add
+any other model with an OpenAI-style API: Mistral, DeepSeek, OpenRouter, a local Ollama.
 
 ## What you need
 
@@ -24,7 +26,7 @@ You don't need all of them. The ones you skip just say they aren't connected.
 ## Install
 
 ```
-git clone <this repo> hub
+git clone https://github.com/ial-amanna/ai-slack-hub.git hub
 cd hub
 ./install.sh
 ```
@@ -62,6 +64,40 @@ hub status
 
 All of these work over SSH. The hub messages you in Slack when a login runs out.
 
+## More models and accounts
+
+```
+hub provider add mistral https://api.mistral.ai/v1 mistral-large-latest
+hub provider add local http://localhost:11434/v1 llama3.2
+hub assign muse claude               # let Claude answer the wardrobe questions
+hub account add chatgpt work         # a second ChatGPT or Claude account
+```
+
+In Slack, `mistral: ...` asks that model, `astra@work: ...` uses the other account once,
+and `use chatgpt work` switches to it.
+
+The hub never changes to another account of the same service because a limit was reached.
+Getting around limits like that is against OpenAI's terms and could cost you the account.
+
+## When a limit is reached
+
+1. If ChatGPT has a limit reset saved up, the hub asks whether to use it. It never spends
+   one without your tap.
+2. Otherwise the next connected model answers, and the reply says so.
+3. Coding waits, because it needs Claude. You are told when it is back.
+
+The order is under `fallback` in `~/.config/hub/config.json`:
+
+```
+{"fallback": {"astra": ["gemini", "claude"], "claude": ["astra", "gemini"]}}
+```
+
+## See what is left
+
+Write `usage` in Slack, or run `hub usage`. For a page with a 7-day history, run
+`hub dashboard` and follow the two lines it prints. The page goes through SSH, so nothing
+is open to the network. Reading the numbers doesn't use up your allowance.
+
 ## Use it
 
 Just write. The hub looks for keywords and asks Claude Sonnet when it isn't sure.
@@ -77,7 +113,7 @@ Answer in a thread to continue the conversation. Send a photo or video with a re
 like "trim to the first 5 seconds" to edit it. Send a photo with "add to wardrobe" to
 save it for outfit questions.
 
-Other messages it understands: `help`, `status`, `projects`, `stop`.
+Other messages it understands: `help`, `usage`, `status`, `accounts`, `projects`, `stop`.
 
 ### Coding on your projects
 
@@ -99,6 +135,10 @@ The assistant first reads the code and sends a plan. Nothing changes until you t
 | `hub secret NAME` | save an API key for `gemini` or `muse` |
 | `hub project NAME PATH` | allow coding in a folder |
 | `hub status` | show what is connected |
+| `hub usage`, `hub dashboard` | show what is left of your limits |
+| `hub account add SERVICE NAME` | add a `chatgpt` or `claude` account, `use` switches to it |
+| `hub provider add NAME URL MODEL` | add another model |
+| `hub assign TOPIC MODEL` | choose who answers a topic |
 | `hub unlock` | unlock the desktop keyring over SSH |
 | `hub ask NAME TEXT` | ask from the terminal |
 | `hub route TEXT` | show who would answer a message |
@@ -133,7 +173,8 @@ Anyone with root on the machine can still read your data, so think twice on a sh
 
 - **No answer in Slack:** check `hub status`, then `hub logs`.
 - **Slack rejects a token:** run `hub setup` again. Press Enter to keep a saved token.
-- **Gemini stops after a reboot:** its login is in the desktop keyring. Run `hub unlock`.
+- **Gemini stops after a reboot:** this happens if you logged in at the desktop, which stores
+  the login in the keyring. Run `hub unlock`. A login over SSH doesn't have this problem.
 - **"I don't know the project":** add it with `hub project`.
 
 ## Files
@@ -142,6 +183,7 @@ Anyone with root on the machine can still read your data, so think twice on a sh
 |---|---|
 | `hub.py` | the service: routing, assistants, Slack |
 | `cli.py`, `hub` | the `hub` command |
+| `dashboard.py` | the usage page |
 | `slack_token.py` | encrypted storage and token renewal |
 | `mcp_server.py` | MCP server |
 | `install.sh`, `hub.service` | installation |
