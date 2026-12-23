@@ -1,0 +1,16 @@
+[Unit]
+Description=Slack assistant hub
+[Service]
+ExecStart=@DIR@/venv/bin/python @DIR@/hub.py
+ImportCredential=hub.*
+RuntimeDirectory=hub
+RuntimeDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+MemoryMax=12G
+Nice=5
+Restart=on-failure
+RestartSec=15
+[Install]
+WantedBy=default.target
